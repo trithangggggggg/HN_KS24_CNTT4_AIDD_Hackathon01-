@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createOrder, fetchEvents, fetchHealth, fetchOrders, fetchDetail, fetchReport, updateOrder } from "./api/ordersApi";
 
 const INITIAL_FORM = {
-  eventId: "1",
+  eventId: "",
   customerName: "",
   ticketType: "STANDARD",
   quantity: "1",
@@ -28,9 +28,18 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState(null);
 
+  const feedback = useRef(null);
+  const requestId = useRef(0);
+
+  useEffect(() => {
+    if (detail || banner) feedback.current?.scrollIntoView({ block: "nearest" });
+  }, [detail, banner]);
+
   async function refreshList(nextFilters = filters) {
+    const current = ++requestId.current;
     try {
       const [healthData, ordersData] = await Promise.all([fetchHealth(), fetchOrders(nextFilters)]);
+      if (current !== requestId.current) return;
       setToday(healthData.today);
       setOrders(ordersData.orders);
       setPaging({ page: ordersData.page, totalPages: ordersData.totalPages, totalItems: ordersData.totalItems });
@@ -49,7 +58,7 @@ export default function App() {
   async function handleCreate(event) {
     event.preventDefault();
     try {
-      const data = await createOrder({ ...form, eventId: Number(form.eventId), quantity: Number(form.quantity) });
+      const data = await createOrder({ ...form, eventId: Number(form.eventId || events[0]?.id), quantity: Number(form.quantity) });
       setBanner({ type: "ok", text: `Đã tạo đơn #${data.order.id}` });
       setForm(INITIAL_FORM);
       await refreshList();
@@ -118,7 +127,7 @@ export default function App() {
       <div className="card">
         <h3>Tạo đơn vé</h3>
         <form className="form-grid" onSubmit={handleCreate}>
-          <select value={form.eventId} onChange={(e) => setForm({ ...form, eventId: e.target.value })}>
+          <select value={form.eventId || events[0]?.id || ""} onChange={(e) => setForm({ ...form, eventId: e.target.value })}>
             {events.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name} ({item.eventDate})
@@ -138,7 +147,7 @@ export default function App() {
           <label>
             Số vé <input type="number" min="1" max="6" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
           </label>
-          <button type="submit">Tạo đơn</button>
+          <button type="submit" disabled={!events.length}>Tạo đơn</button>
         </form>
       </div>
 
@@ -182,6 +191,7 @@ export default function App() {
             </select>
           </label>
         </div>
+        <div ref={feedback} />
         {banner && <div role="status" className={`banner ${banner.type}`}>{banner.text}</div>}
         {detail && (
           <section className="detail" key={detail.order.id}>
@@ -213,31 +223,31 @@ export default function App() {
           </section>
         )}
         <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th><th>Sự kiện</th><th>Ngày</th><th>Khách</th><th>Loại vé</th><th>Số vé</th><th>Tạm tính</th><th>Trạng thái</th><th>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orders.map((order) => (
-              <tr key={order.id}>
-                <td>{order.id}</td>
-                <td>{order.event?.name}{order.event?.rescheduled && " (đổi giờ)"}</td>
-                <td>{order.event?.eventDate}</td>
-                <td>{order.customerName}</td>
-                <td>{order.ticketType}</td>
-                <td>{order.quantity}</td>
-                <td>{money(order.ticketAmount + order.addedFee)}</td>
-                <td>{STATUS_LABELS[order.status] || order.status}</td>
-                <td>
-                  <button disabled={busy} onClick={() => showDetail(order.id)}>{order.status === "PENDING" ? "Thêm vé / Thanh toán / Lịch sử" : "Lịch sử"}</button>
-                  <button disabled={busy || order.status === "CANCELLED" || (order.status === "PAID" && !order.event.rescheduled)} className="secondary" onClick={() => handleAction(order.id, "cancel")}>Huỷ</button>
-                </td>
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>Sự kiện</th><th>Ngày</th><th>Khách</th><th>Loại vé</th><th>Số vé</th><th>Tạm tính</th><th>Trạng thái</th><th>Thao tác</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {orders.map((order) => (
+                <tr key={order.id}>
+                  <td>{order.id}</td>
+                  <td>{order.event?.name}{order.event?.rescheduled && " (đổi giờ)"}</td>
+                  <td>{order.event?.eventDate}</td>
+                  <td>{order.customerName}</td>
+                  <td>{order.ticketType}</td>
+                  <td>{order.quantity}</td>
+                  <td>{money(order.ticketAmount + order.addedFee)}</td>
+                  <td>{STATUS_LABELS[order.status] || order.status}</td>
+                  <td>
+                    <button disabled={busy} onClick={() => showDetail(order.id)}>{order.status === "PENDING" ? "Thêm vé / Thanh toán / Lịch sử" : "Lịch sử"}</button>
+                    <button disabled={busy || order.status === "CANCELLED" || (order.status === "PAID" && !order.event.rescheduled)} className="secondary" onClick={() => handleAction(order.id, "cancel")}>Huỷ</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
         <div className="filter-row pager">
           <button className="secondary" disabled={paging.page <= 1} onClick={() => changeFilter("page", paging.page - 1)}>
