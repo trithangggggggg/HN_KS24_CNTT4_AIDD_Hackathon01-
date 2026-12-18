@@ -44,3 +44,8 @@ export async function updateOrder(id, action, payload) {
 export async function fetchDetail(id) {
   return parseResponse(await fetch(`/api/orders/${id}`));
 }
+
+export async function fetchReport(from, to) {
+  const params = new URLSearchParams({ from, to });
+  return parseResponse(await fetch(`/api/orders/report?${params}`));
+}

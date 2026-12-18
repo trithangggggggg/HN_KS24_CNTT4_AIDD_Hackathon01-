@@ -13,6 +13,7 @@ import com.eventtix.repository.EventRepository;
 import com.eventtix.repository.TicketOrderRepository;
 import java.math.BigInteger;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashMap;
@@ -158,7 +159,9 @@ public class TicketOrderService {
   public TicketOrder cancelOrder(Long id) {
     TicketOrder order = lockOrder(id);
     long days = ChronoUnit.DAYS.between(getToday(), order.getEvent().getEventDate());
-    if (order.getStatus() != OrderStatus.PENDING || days < 3) {
+    if (order.getStatus() == OrderStatus.PAID && order.getEvent().isRescheduled() && days > 0) {
+      order.setRefundAmount(order.getFinalAmount());
+    } else if (order.getStatus() != OrderStatus.PENDING || days < 3) {
       throw new ApiException(HttpStatus.CONFLICT, "Chỉ huỷ đơn chờ thanh toán trước sự kiện ít nhất 3 ngày");
     }
     order.setStatus(OrderStatus.CANCELLED);
@@ -202,5 +205,52 @@ public class TicketOrderService {
     order.setAddCount(order.getAddCount() + 1);
     order.setAddedFee(order.getAddedFee() + fee);
     return Map.of("order", order, "fee", fee, "history", additions.findByOrderIdOrderByIdAsc(id));
+  }
+
+  @Transactional
+  public TicketOrder pay(Long id, String code) {
+    TicketOrder order = lockOrder(id);
+    LocalDate today = getToday();
+    if (order.getStatus() != OrderStatus.PENDING || order.getEvent().getEventDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Đơn không chờ thanh toán hoặc sự kiện đã qua");
+    }
+    int subtotal = order.getTicketAmount() + order.getAddedFee();
+    int discount = 0;
+    if (code != null && !code.isBlank()) {
+      if (!"TIX10".equals(code) || order.getQuantity() < 2) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Chỉ chấp nhận TIX10 cho đơn từ 2 vé");
+      }
+      discount = Math.min(subtotal / 10, 150_000);
+    } else {
+      code = null;
+    }
+    order.setDiscountCode(code);
+    order.setDiscount(discount);
+    order.setFinalAmount(subtotal - discount);
+    order.setStatus(OrderStatus.PAID);
+    order.setPaidDate(today);
+    return orderRepository.save(order);
+  }
+
+  private LocalDate parseDate(String value) {
+    try {
+      return LocalDate.parse(value);
+    } catch (DateTimeParseException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Ngày không hợp lệ, cần định dạng YYYY-MM-DD");
+    }
+  }
+
+  public Map<String, Object> report(String from, String to) {
+    LocalDate start = parseDate(from);
+    LocalDate end = parseDate(to);
+    if (start.isAfter(end)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc");
+    }
+    List<TicketOrder> paid = orderRepository.findByStatusAndPaidDateBetween(OrderStatus.PAID, start, end);
+    long discounted = paid.stream().filter(order -> order.getDiscount() > 0).count();
+    long revenue = paid.stream().mapToLong(TicketOrder::getFinalAmount).sum();
+    long rate = paid.isEmpty() ? 0 : Math.round(100.0 * discounted / paid.size());
+    return Map.of("paidOrders", paid.size(), "discountedOrders", discounted,
+        "discountRate", rate, "revenue", revenue);
   }
 }

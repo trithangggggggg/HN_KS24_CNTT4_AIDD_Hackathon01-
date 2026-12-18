@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createOrder, fetchEvents, fetchHealth, fetchOrders, fetchDetail, updateOrder } from "./api/ordersApi";
+import { createOrder, fetchEvents, fetchHealth, fetchOrders, fetchDetail, fetchReport, updateOrder } from "./api/ordersApi";
 
 const INITIAL_FORM = {
   eventId: "1",
@@ -24,6 +24,7 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", ticketType: "", page: 1, size: 10 });
   const [detail, setDetail] = useState(null);
+  const [report, setReport] = useState(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -57,6 +58,18 @@ export default function App() {
     }
   }
 
+  async function handleReport(event) {
+    event.preventDefault();
+    const { from, to } = event.target.elements;
+    try {
+      setReport(await fetchReport(from.value, to.value));
+      setBanner(null);
+    } catch (err) {
+      setReport(null);
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   async function showDetail(id) {
     try {
       setDetail(await fetchDetail(id));
@@ -70,12 +83,17 @@ export default function App() {
     try {
       setBusy(true);
       const data = await updateOrder(id, action, payload);
+      setReport(null);
       if (action === "add-tickets") {
         setDetail(data);
         setBanner({ type: "ok", text: `Đã thêm vé cho đơn #${id}. Phí ${money(data.fee)}` });
       } else {
         setDetail(null);
-        setBanner({ type: "ok", text: `Đã huỷ đơn #${id}` });
+        const order = data.order;
+        const message = action === "pay"
+          ? `Đơn #${id} đã thanh toán ${money(order.finalAmount)}, giảm ${money(order.discount)}`
+          : `Đã huỷ đơn #${id}` + (order.refundAmount ? `, hoàn ${money(order.refundAmount)}` : "");
+        setBanner({ type: "ok", text: message });
       }
       await refreshList();
     } catch (err) {
@@ -96,8 +114,6 @@ export default function App() {
     <div>
       <h1>EventTix</h1>
       <div className="meta">Quản lý đơn vé sự kiện · Ngày hệ thống: {today}</div>
-
-
 
       <div className="card">
         <h3>Tạo đơn vé</h3>
@@ -127,6 +143,24 @@ export default function App() {
       </div>
 
       <div className="card">
+        <h3>Báo cáo bán vé</h3>
+        <form className="filter-row" onSubmit={handleReport} onChange={() => setReport(null)}>
+          <label>Từ ngày <input type="date" name="from" required /></label>
+          <label>Đến ngày <input type="date" name="to" required /></label>
+          <button>Xem báo cáo</button>
+        </form>
+        {report && (
+          <div className="report">
+            <span>Đã thanh toán <b>{report.paidOrders} đơn</b></span>
+            <span>Dùng mã <b>{report.discountedOrders} đơn</b></span>
+            <span>Tỷ lệ <b>{report.discountRate}%</b></span>
+            <span>Doanh thu <b>{money(report.revenue)}</b></span>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h3>Danh sách đơn</h3>
         <div className="filter-row">
           <select value={filters.status} onChange={(e) => changeFilter("status", e.target.value)}>
             <option value="">Tất cả trạng thái</option>
@@ -160,6 +194,17 @@ export default function App() {
               <label>Số vé thêm <input name="count" type="number" min="1" max="6" defaultValue="1" required /></label>
               <button disabled={busy || detail.order.status !== "PENDING"}>Xác nhận thêm vé</button>
             </form>
+            {detail.order.status === "PENDING" && (
+              <form className="filter-row" onSubmit={(e) => {
+                e.preventDefault();
+                handleAction(detail.order.id, "pay", { discountCode: e.target.elements.code.value });
+              }}>
+                <label>Mã giảm giá <input name="code" placeholder="Không bắt buộc" /></label>
+                <button disabled={busy}>Xác nhận thanh toán</button>
+              </form>
+            )}
+            {detail.order.status === "PAID" && <p>Thực thu {money(detail.order.finalAmount)} · Giảm {money(detail.order.discount)}</p>}
+            {detail.order.refundAmount > 0 && <p>Đã hoàn {money(detail.order.refundAmount)}</p>}
             <strong>Lịch sử thêm vé</strong>
             {detail.history.length === 0 && <p>Chưa có bản ghi.</p>}
             {detail.history.map(item => (
@@ -178,7 +223,7 @@ export default function App() {
             {orders.map((order) => (
               <tr key={order.id}>
                 <td>{order.id}</td>
-                <td>{order.event?.name}</td>
+                <td>{order.event?.name}{order.event?.rescheduled && " (đổi giờ)"}</td>
                 <td>{order.event?.eventDate}</td>
                 <td>{order.customerName}</td>
                 <td>{order.ticketType}</td>
@@ -186,8 +231,8 @@ export default function App() {
                 <td>{money(order.ticketAmount + order.addedFee)}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
                 <td>
-                  <button disabled={busy} onClick={() => showDetail(order.id)}>Thêm vé / Lịch sử</button>
-                  <button disabled={busy || order.status === "CANCELLED"} className="secondary" onClick={() => handleAction(order.id, "cancel")}>Huỷ</button>
+                  <button disabled={busy} onClick={() => showDetail(order.id)}>{order.status === "PENDING" ? "Thêm vé / Thanh toán / Lịch sử" : "Lịch sử"}</button>
+                  <button disabled={busy || order.status === "CANCELLED" || (order.status === "PAID" && !order.event.rescheduled)} className="secondary" onClick={() => handleAction(order.id, "cancel")}>Huỷ</button>
                 </td>
               </tr>
             ))}

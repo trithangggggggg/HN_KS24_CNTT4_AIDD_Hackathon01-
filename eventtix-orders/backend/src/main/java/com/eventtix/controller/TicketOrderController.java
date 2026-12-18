@@ -3,6 +3,7 @@ package com.eventtix.controller;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.eventtix.dto.CreateOrderRequest;
 import com.eventtix.model.TicketOrder;
+import com.eventtix.exception.ApiException;
 import com.eventtix.service.TicketOrderService;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -47,5 +48,23 @@ public class TicketOrderController {
   public Map<String, Object> addTickets(@PathVariable Long id, @RequestBody(required = false) JsonNode body) {
     JsonNode count = body == null ? null : body.path("addedTickets");
     return orderService.addTickets(id, count != null && count.isInt() ? count.intValue() : 0);
+  }
+
+  @PostMapping("/{id}/pay")
+  public Map<String, TicketOrder> pay(@PathVariable Long id, @RequestBody(required = false) JsonNode body) {
+    if (body != null && !body.isObject()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid payment request");
+    }
+    JsonNode code = body == null ? null : body.get("discountCode");
+    if (code != null && !code.isNull() && !code.isTextual()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid discountCode");
+    }
+    return Map.of("order", orderService.pay(id, code == null ? null : code.textValue()));
+  }
+
+  @GetMapping("/report")
+  public Map<String, Object> report(@RequestParam(defaultValue = "") String from,
+                                    @RequestParam(defaultValue = "") String to) {
+    return orderService.report(from, to);
   }
 }

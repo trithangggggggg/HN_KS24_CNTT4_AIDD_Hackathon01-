@@ -1,6 +1,6 @@
 body {
   font-family: system-ui, -apple-system, sans-serif;
-  max-width: 1080px;
+  max-width: 1240px;
   margin: 24px auto;
   padding: 0 16px;
   color: #1e293b;
@@ -53,8 +53,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .detail h3 { margin-top: 0; }
 .close { float: right; }
 td button { margin: 2px; white-space: nowrap; }
-td:last-child { min-width: 160px; }
+td:last-child { min-width: 200px; }
 @media (max-width: 720px) {
   .form-grid { grid-template-columns: 1fr; }
   .form-grid span { display: none; }
 }
+.report { display: flex; flex-wrap: wrap; gap: 24px; color: #115e59; }
+.card h3 { margin-top: 0; }
+td:last-child button:first-child { white-space: normal; }
+button:not(:disabled):hover { filter: brightness(.9); }
