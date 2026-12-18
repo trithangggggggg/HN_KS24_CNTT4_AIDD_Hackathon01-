@@ -8,7 +8,10 @@ import com.eventtix.model.TicketOrder;
 import com.eventtix.model.TicketType;
 import com.eventtix.repository.EventRepository;
 import com.eventtix.repository.TicketOrderRepository;
+import java.math.BigInteger;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +53,21 @@ public class TicketOrderService {
     return eventRepository.findAllByOrderByIdAsc();
   }
 
-  public Map<String, Object> listOrders(String statusFilter, int page, int size) {
+  private BigInteger positiveNumber(String raw, String field, int fallback) {
+    if (raw == null) return BigInteger.valueOf(fallback);
+    if (!raw.matches("[0-9]+") || new BigInteger(raw).signum() == 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, field + " must be a positive integer");
+    }
+    return new BigInteger(raw);
+  }
+
+  public Map<String, Object> listOrders(String statusFilter, String typeFilter, String rawPage, String rawSize) {
+    BigInteger page = positiveNumber(rawPage, "page", 1);
+    BigInteger requestedSize = positiveNumber(rawSize, "size", 10);
+    if (requestedSize.compareTo(BigInteger.valueOf(50)) > 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "size must be between 1 and 50");
+    }
+    int size = requestedSize.intValue();
     OrderStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -66,16 +83,21 @@ public class TicketOrderService {
       orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
     }
 
+    if (typeFilter != null) {
+      TicketType type = parseTicketType(typeFilter);
+      orders = orders.stream().filter(order -> order.getTicketType() == type).toList();
+    }
     int totalItems = orders.size();
-    int totalPages = totalItems / size;
-    int currentPage = Math.min(page, Math.max(totalPages, 1));
-    int fromIndex = (currentPage - 1) * size;
-    int toIndex = Math.min(fromIndex + size, totalItems);
-    List<TicketOrder> pageItems = orders.subList(fromIndex, toIndex);
+    int totalPages = (int) Math.ceil((double) totalItems / size);
+    List<TicketOrder> pageItems = List.of();
+    if (page.compareTo(BigInteger.valueOf(totalPages)) <= 0) {
+      int start = (page.intValue() - 1) * size;
+      pageItems = orders.subList(start, start + Math.min(size, totalItems - start));
+    }
 
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("orders", pageItems);
-    result.put("page", currentPage);
+    result.put("page", page);
     result.put("size", size);
     result.put("totalItems", totalItems);
     result.put("totalPages", totalPages);
@@ -117,6 +139,22 @@ public class TicketOrderService {
     order.setQuantity(quantity);
     order.setTicketAmount(quantity * event.priceFor(ticketType));
     order.setStatus(OrderStatus.PENDING);
+    return orderRepository.save(order);
+  }
+
+  private TicketOrder findOrder(Long id) {
+    return orderRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+  }
+
+  @Transactional
+  public TicketOrder cancelOrder(Long id) {
+    TicketOrder order = findOrder(id);
+    long days = ChronoUnit.DAYS.between(getToday(), order.getEvent().getEventDate());
+    if (order.getStatus() != OrderStatus.PENDING || days < 3) {
+      throw new ApiException(HttpStatus.CONFLICT, "Chỉ huỷ đơn chờ thanh toán trước sự kiện ít nhất 3 ngày");
+    }
+    order.setStatus(OrderStatus.CANCELLED);
     return orderRepository.save(order);
   }
 }

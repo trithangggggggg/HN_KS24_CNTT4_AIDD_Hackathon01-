@@ -14,8 +14,9 @@ export async function fetchEvents() {
   return parseResponse(await fetch("/api/events"));
 }
 
-export async function fetchOrders({ status = "", page = 1, size = 10 } = {}) {
+export async function fetchOrders({ status = "", ticketType = "", page = 1, size = 10 } = {}) {
   const params = new URLSearchParams();
+  if (ticketType) params.set("ticketType", ticketType);
   if (status) params.set("status", status);
   params.set("page", String(page));
   params.set("size", String(size));
@@ -30,4 +31,12 @@ export async function createOrder(payload) {
       body: JSON.stringify(payload),
     })
   );
+}
+
+export async function updateOrder(id, action, payload) {
+  return parseResponse(await fetch(`/api/orders/${id}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
 }
