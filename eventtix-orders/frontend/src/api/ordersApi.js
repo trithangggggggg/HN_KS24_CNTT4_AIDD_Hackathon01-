@@ -40,3 +40,7 @@ export async function updateOrder(id, action, payload) {
     body: JSON.stringify(payload),
   }));
 }
+
+export async function fetchDetail(id) {
+  return parseResponse(await fetch(`/api/orders/${id}`));
+}

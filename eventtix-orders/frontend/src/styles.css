@@ -47,3 +47,14 @@ th { background: #f1f5f9; }
 .banner.err { background: #fee2e2; color: #991b1b; }
 .pager { align-items: center; margin-top: 12px; margin-bottom: 0; }
 button:disabled { opacity: 0.5; cursor: default; }
+.table-wrap { overflow-x: auto; }
+.filter-row { flex-wrap: wrap; align-items: center; }
+.detail { padding: 16px; margin-bottom: 16px; background: #f0fdfa; }
+.detail h3 { margin-top: 0; }
+.close { float: right; }
+td button { margin: 2px; white-space: nowrap; }
+td:last-child { min-width: 160px; }
+@media (max-width: 720px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .form-grid span { display: none; }
+}

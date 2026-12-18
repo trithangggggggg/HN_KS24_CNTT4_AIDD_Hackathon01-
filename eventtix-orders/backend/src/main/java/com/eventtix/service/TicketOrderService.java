@@ -3,6 +3,9 @@ package com.eventtix.service;
 import com.eventtix.dto.CreateOrderRequest;
 import com.eventtix.exception.ApiException;
 import com.eventtix.model.Event;
+import com.eventtix.model.TicketAddition;
+import com.eventtix.repository.TicketAdditionRepository;
+import org.springframework.transaction.annotation.Isolation;
 import com.eventtix.model.OrderStatus;
 import com.eventtix.model.TicketOrder;
 import com.eventtix.model.TicketType;
@@ -26,12 +29,15 @@ public class TicketOrderService {
 
   private final TicketOrderRepository orderRepository;
   private final EventRepository eventRepository;
+  private final TicketAdditionRepository additions;
   private final String configuredToday;
 
   public TicketOrderService(
       TicketOrderRepository orderRepository,
       EventRepository eventRepository,
+      TicketAdditionRepository additions,
       @Value("${eventtix.today:2026-12-19}") String configuredToday) {
+    this.additions = additions;
     this.orderRepository = orderRepository;
     this.eventRepository = eventRepository;
     this.configuredToday = configuredToday;
@@ -111,6 +117,7 @@ public class TicketOrderService {
         .sum();
   }
 
+  @Transactional(isolation = Isolation.READ_COMMITTED)
   public TicketOrder createOrder(CreateOrderRequest request) {
     if (request == null || request.getCustomerName() == null || request.getCustomerName().isBlank()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "customerName is required");
@@ -123,7 +130,7 @@ public class TicketOrderService {
     if (quantity == null || quantity < 1 || quantity > MAX_TICKETS_PER_ORDER) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "quantity must be a whole number from 1 to 6");
     }
-    Event event = eventRepository.findById(request.getEventId())
+    Event event = eventRepository.lockById(request.getEventId())
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Event not found"));
     if (event.getEventDate().isBefore(getToday())) {
       throw new ApiException(HttpStatus.CONFLICT, "The event is already over");
@@ -142,19 +149,58 @@ public class TicketOrderService {
     return orderRepository.save(order);
   }
 
-  private TicketOrder findOrder(Long id) {
-    return orderRepository.findById(id)
+  private TicketOrder lockOrder(Long id) {
+    return orderRepository.lockById(id)
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
   }
 
   @Transactional
   public TicketOrder cancelOrder(Long id) {
-    TicketOrder order = findOrder(id);
+    TicketOrder order = lockOrder(id);
     long days = ChronoUnit.DAYS.between(getToday(), order.getEvent().getEventDate());
     if (order.getStatus() != OrderStatus.PENDING || days < 3) {
       throw new ApiException(HttpStatus.CONFLICT, "Chỉ huỷ đơn chờ thanh toán trước sự kiện ít nhất 3 ngày");
     }
     order.setStatus(OrderStatus.CANCELLED);
     return orderRepository.save(order);
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String, Object> getDetail(Long id) {
+    TicketOrder order = orderRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+    return Map.of("order", order, "history", additions.findByOrderIdOrderByIdAsc(id));
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public Map<String, Object> addTickets(Long id, int count) {
+    if (count < 1 || count > 6) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Số vé thêm phải là số nguyên từ 1 đến 6");
+    }
+    TicketOrder order = lockOrder(id);
+    if (order.getStatus() != OrderStatus.PENDING) {
+      throw new ApiException(HttpStatus.CONFLICT, "Chỉ thêm vé vào đơn chờ thanh toán");
+    }
+    Event event = eventRepository.lockById(order.getEvent().getId()).orElseThrow();
+    LocalDate today = getToday();
+    if (!event.getEventDate().isAfter(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Chỉ thêm vé trước ngày sự kiện");
+    }
+    if (order.getAddCount() >= 2) {
+      throw new ApiException(HttpStatus.CONFLICT, "Đơn đã thêm vé hai lần");
+    }
+    TicketType type = order.getTicketType();
+    if (countHeldTickets(event.getId(), type) + count > event.capacityFor(type)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Không đủ chỗ cho loại vé " + type);
+    }
+
+    int price = event.priceFor(type);
+    int discountedPrice = (int) (price * 85L / 100);
+    int fee = Math.min(count, 2) * price + Math.max(0, count - 2) * discountedPrice;
+    additions.save(new TicketAddition(order, count, fee, today));
+    order.setQuantity(order.getQuantity() + count);
+    order.setAddCount(order.getAddCount() + 1);
+    order.setAddedFee(order.getAddedFee() + fee);
+    return Map.of("order", order, "fee", fee, "history", additions.findByOrderIdOrderByIdAsc(id));
   }
 }

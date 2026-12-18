@@ -1,5 +1,6 @@
 package com.eventtix.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.eventtix.dto.CreateOrderRequest;
 import com.eventtix.model.TicketOrder;
 import com.eventtix.service.TicketOrderService;
@@ -35,5 +36,16 @@ public class TicketOrderController {
   @PostMapping("/{id}/cancel")
   public Map<String, TicketOrder> cancel(@PathVariable Long id) {
     return Map.of("order", orderService.cancelOrder(id));
+  }
+
+  @GetMapping("/{id}")
+  public Map<String, Object> detail(@PathVariable Long id) {
+    return orderService.getDetail(id);
+  }
+
+  @PostMapping("/{id}/add-tickets")
+  public Map<String, Object> addTickets(@PathVariable Long id, @RequestBody(required = false) JsonNode body) {
+    JsonNode count = body == null ? null : body.path("addedTickets");
+    return orderService.addTickets(id, count != null && count.isInt() ? count.intValue() : 0);
   }
 }
